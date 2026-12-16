@@ -1,0 +1,4 @@
+dataset,unique_att_ports,unique_ben_ports,ports_for_90pct_att,ports_for_95pct_att,ports_for_99pct_att,ben_well_known_pct,ben_registered_pct,ben_ephemeral_pct,att_well_known_pct,att_registered_pct,att_ephemeral_pct
+NF-CICIDS2018-v3,1889,63305,4,5,434,73.74,24.56,1.7,90.02,9.89,0.09
+NF-UNSW-NB15-v3,5761,64516,19,210,4485,56.4,35.24,8.36,86.89,11.41,1.7
+NF-BoT-IoT-v3,65536,7841,1,10322,53029,44.7,52.47,2.84,90.97,7.34,1.69

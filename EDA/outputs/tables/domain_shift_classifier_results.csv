@@ -1,0 +1,13 @@
+feature_set,model,n_features,accuracy,macro_f1
+all_49_raw,LogisticRegression,49,0.9352,
+all_49_raw,LightGBM,49,0.9994,0.9994
+vetted_behavioral,LogisticRegression,42,0.9016,
+vetted_behavioral,LightGBM,42,0.999,0.999
+vetted_log1p,LogisticRegression,42,0.9553,
+vetted_log1p,LightGBM,42,0.999,0.999
+vetted_log1p_minus_top5,LogisticRegression,37,0.9203,
+vetted_log1p_minus_top5,LightGBM,37,0.9962,0.9962
+vetted_log1p_minus_top10,LogisticRegression,32,0.9228,
+vetted_log1p_minus_top10,LightGBM,32,0.9962,0.9962
+vetted_log1p_minus_top15,LogisticRegression,27,0.9109,
+vetted_log1p_minus_top15,LightGBM,27,0.993,0.993

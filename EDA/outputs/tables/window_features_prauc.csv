@@ -1,0 +1,10 @@
+dataset,feature_set,pr_auc
+NF-CICIDS2018-v3,W1_only,1.0
+NF-CICIDS2018-v3,W1_plus_dst5s,1.0
+NF-CICIDS2018-v3,W1_plus_dual_5s_60s,1.0
+NF-UNSW-NB15-v3,W1_only,0.99956
+NF-UNSW-NB15-v3,W1_plus_dst5s,0.99979
+NF-UNSW-NB15-v3,W1_plus_dual_5s_60s,0.99995
+NF-BoT-IoT-v3,W1_only,0.9989
+NF-BoT-IoT-v3,W1_plus_dst5s,0.99889
+NF-BoT-IoT-v3,W1_plus_dual_5s_60s,1.0

@@ -1,0 +1,5 @@
+dataset,valid_rows,invalid_ts_rows,out_of_order_pct,overlap_prev_pct,overlap_any_earlier_pct,start_gap_median_s,start_gap_p95_s,start_gap_p99_s,start_gap_max_hr,idle_gaps_gt_1m,idle_gaps_gt_1h,idle_gaps_gt_1d,active_days,span_days,active_hours,span_hours,active_hour_pct
+NF-CICIDS2018-v3,20115529,0,0.0,62.45,100.0,0.004,0.07,0.138,86.4,150,12,2,11,16.32,141,391.6,36.01
+NF-BoT-IoT-v3,16933808,0,0.24,94.44,99.89,0.0,0.0,0.093,327.27,17,7,4,6,35.16,31,843.83,3.67
+NF-UNSW-NB15-v3,2365424,0,14.18,55.03,99.94,0.013,0.1,0.152,623.97,3,1,1,3,27.03,27,648.66,4.16
+NF-ToN-IoT-v3,27520260,0,0.0,28.09,96.09,0.0,0.038,0.231,15.15,28,10,0,7,6.03,108,144.6,74.69

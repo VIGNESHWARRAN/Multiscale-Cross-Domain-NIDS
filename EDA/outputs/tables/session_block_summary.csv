@@ -1,0 +1,4 @@
+dataset,total_flows,total_sessions_gap60s,sessions_ge_1000_flows,train_pct,purge_pct,val_pct,classes_ok
+NF-CICIDS2018-v3,20115529,151,10,83.36,0.35,16.3,5/15
+NF-UNSW-NB15-v3,2365424,4,4,69.39,0.59,30.02,10/10
+NF-BoT-IoT-v3,16933808,18,17,75.78,3.99,20.24,5/5

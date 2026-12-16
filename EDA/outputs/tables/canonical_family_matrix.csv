@@ -1,0 +1,5 @@
+dataset,Benign,DoS/DDoS,Scanning/Recon,BruteForce,Web/Injection,Backdoor/Bot,Dataset-Specific/Other,total_rows,benign_pct,general_attack_pct_of_attacks,specific_attack_pct_of_attacks,num_general_families_present
+NF-CICIDS2018-v3,17514626,1627316,0,576812,920,395855,0,20115529,87.07,100.0,0.0,4
+NF-BoT-IoT-v3,51989,15185072,1695132,0,0,0,1615,16933808,0.31,99.99,0.01,2
+NF-UNSW-NB15-v3,2237731,5980,17074,0,0,4659,99980,2365424,94.6,21.7,78.3,3
+NF-ToN-IoT-v3,16792214,4344712,1358977,1594777,3216212,203384,9984,27520260,61.02,99.91,0.09,5
