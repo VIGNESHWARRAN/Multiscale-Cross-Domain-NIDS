@@ -147,22 +147,24 @@ All remaining **49 numeric features** (including `MIN_TTL`, `MAX_TTL`, `L4_*_POR
 1. **Memory & Speed:** The 3 source CSVs alone contain **~39.4M rows** (~8.2 GB on disk). Loading all 49 `float64` columns into RAM would require **~15+ GB**, and sorting them repeatedly for exact KS / 1-Wasserstein distances would be very slow. At `20k`/family, the working set is ~100 MB and runs in seconds after scanning.
 2. **Statistical Precision (Diminishing Returns):** For 1D distribution metrics (ECDF, KS, 1-Wasserstein, mode %, zero %), sampling error scales as $1/\sqrt{n}$. At $n = 20{,}000$, the 95% ECDF/KS margin of error is already under **~0.01 (1%)** — more than enough to distinguish a strongly shifted feature (`W1 = 0.7–1.5`) from a stable one (`W1 = 0.05–0.25`).
 3. **Balanced Comparison:** Without a cap, huge classes like `NF-BoT-IoT-v3`'s `15.2M` `DoS/DDoS` flows would dominate smaller ones like `NF-UNSW-NB15-v3`'s `5,980` `DoS/DDoS` flows.
-4. **Full-File Coverage (No Session Bias):** `per_chunk_cap=2_000` samples across **every chunk** of the CSV, rather than only taking the first `20k` rows from the start of a capture.
+4. **Full-File Coverage & Progressive Thinning (`(family, Attack)` Sub-Stratification):**
+   - **Problem identified:** A fixed per-chunk cap without early thinning either buffers unbounded rows across long files (`41 × 2,000 = 82k` rows) or, if capped early at `20k`, stops sampling dense classes like `Benign` after the first ~25–30% of the file (biasing toward early capture days). Additionally, grouping only by `family` lets high-volume sub-attacks (e.g., `DDOS_attack-HOIC`) drown out low-volume ones (`DoS_attacks-Slowloris`).
+   - **Solution implemented:** `sample_dataset_by_family()` now performs **progressive thinning** per `(family, Attack)` key: whenever a buffer reaches `2 * max_per_family`, it randomly halves the buffer and halves `per_chunk_cap` for that key, keeping peak RAM bounded at `O(max_per_family)` while covering every chunk evenly. At the end of the stream, `_allocate_family_budget()` splits `max_per_family` evenly across all observed `Attack` sub-classes in each family (redistributing unused quota from rare attacks).
 5. **Caveat:** Ultra-rare values (<0.01% frequency, such as some of `NF-UNSW-NB15-v3`'s 255 rare `PROTOCOL` values) may be missed in a `20k` sample — so exact full-dataset counts belong in streaming scripts (`02_attack_distribution.py`, `02b_timestamp_audit.py`).
 
 ### Finding 5 — Empirical Feature Audit Across Source Datasets (`scripts/04_individual_flow_signatures.py`)
 
-Tested **all 49 numeric features equally** on `NF-CICIDS2018-v3` (70,538 rows), `NF-UNSW-NB15-v3` (31,929 rows), and `NF-BoT-IoT-v3` (40,082 rows). `NF-ToN-IoT-v3` remained locked out.
+Tested **all 49 numeric features equally** on `NF-CICIDS2018-v3` (72,538 rows), `NF-UNSW-NB15-v3` (45,929 rows), and `NF-BoT-IoT-v3` (40,082 rows). `NF-ToN-IoT-v3` remained locked out.
 
 **1. Confirmed high-shift / testbed-artifact features (top of `benign_w1` / `dos_w1`):**
-- `L4_SRC_PORT` (`benign_w1 = 1.0714`, `benign_ks = 0.6265`, `dos_w1 = 0.8664`)
-- `MIN_TTL` (`benign_w1 = 0.9411`, `dos_w1 = 1.4882`) and `MAX_TTL` (`benign_w1 = 0.9408`, `dos_w1 = 1.4883`)
-- `ICMP_TYPE` / `ICMP_IPV4_TYPE` (`benign_w1 = 0.8138`, `zero_gap_pct = 70.25%`)
-- `L7_PROTO` (`benign_w1 = 0.8122`, `benign_ks = 0.5453`, `zero_gap_pct = 58.24%`)
-- `TCP_WIN_MAX_OUT` (`benign_w1 = 0.7962`, `dos_w1 = 1.0831`) and `TCP_WIN_MAX_IN` (`benign_w1 = 0.7254`, `dos_w1 = 1.2623`) — **important surprise:** originally placed in `PROTOCOL_AND_FLAGS_COLS`, but empirically behave like OS/testbed fingerprints.
+- `L4_SRC_PORT` (`benign_w1 = 1.0726`, `benign_ks = 0.6271`, `dos_w1 = 0.7923`)
+- `MIN_TTL` (`benign_w1 = 0.9473`, `dos_w1 = 1.4794`) and `MAX_TTL` (`benign_w1 = 0.9468`, `dos_w1 = 1.4797`)
+- `ICMP_TYPE` / `ICMP_IPV4_TYPE` (`benign_w1 = 0.8123`, `zero_gap_pct = 67.16%–67.17%`)
+- `L7_PROTO` (`benign_w1 = 0.8135`, `benign_ks = 0.5464`, `zero_gap_pct = 58.81%`)
+- `TCP_WIN_MAX_OUT` (`benign_w1 = 0.7969`, `dos_w1 = 1.0446`) and `TCP_WIN_MAX_IN` (`benign_w1 = 0.7288`, `dos_w1 = 1.2149`) — **important surprise:** originally placed in `PROTOCOL_AND_FLAGS_COLS`, but empirically behave like OS/testbed fingerprints.
 
 **2. Raw TCP flag bitmasks also shift heavily across networks:**
-- `CLIENT_TCP_FLAGS` (`benign_w1 = 0.9019`, `dos_w1 = 1.3652`) and `TCP_FLAGS` (`benign_w1 = 0.6585`, `dos_w1 = 1.1291`).
+- `CLIENT_TCP_FLAGS` (`benign_w1 = 0.8985`, `dos_w1 = 1.2175`) and `TCP_FLAGS` (`benign_w1 = 0.6544`, `dos_w1 = 0.9842`).
 - Different OSes and attack tools emit different cumulative integer flag combinations. Rather than feeding raw integer bitmasks, consider decoding individual binary flag indicators (SYN, ACK, FIN, RST, PSH) or testing them in transformed form.
 
 **3. Watch for zero-inflation when reading "most stable" features:**
@@ -173,14 +175,14 @@ Tested **all 49 numeric features equally** on `NF-CICIDS2018-v3` (70,538 rows), 
 
 **Part A — Derived ratios vs. raw features (Benign 1-Wasserstein shift across source datasets):**
 - **Big win from decoding `TCP_FLAGS` into binary bits:**
-  - Raw `TCP_FLAGS`: `benign_w1 = 0.6585`, `dos_ddos_w1 = 1.1291`, `scanning_recon_w1 = 1.1271`
-  - **`flag_syn`**: `benign_w1 = 0.1596` (**4.1× lower**), `benign_ks = 0.0797`, `dos_ddos_w1 = 0.3814` (**3.0× lower**)
-  - **`flag_ack`**: `benign_w1 = 0.3331` (**2.0× lower**), `benign_ks = 0.1616`
-  - By contrast, `flag_psh` (`0.9051`), `flag_rst` (`0.7408`), and `flag_fin` (`0.7340`) shift heavily in Benign traffic.
+  - Raw `TCP_FLAGS`: `benign_w1 = 0.6544`, `dos_ddos_w1 = 0.9842`, `scanning_recon_w1 = 1.1271`
+  - **`flag_syn`**: `benign_w1 = 0.1596` (**4.1× lower**), `benign_ks = 0.0797`, `dos_ddos_w1 = 0.3296` (**3.0× lower**)
+  - **`flag_ack`**: `benign_w1 = 0.3310` (**2.0× lower**), `benign_ks = 0.1605`
+  - By contrast, `flag_psh` (`0.9051`), `flag_rst` (`0.7402`), and `flag_fin` (`0.7334`) shift heavily in Benign traffic.
 - **Important surprise — naive ratios did NOT automatically reduce shift:**
-  - `retrans_out_ratio` (`1.0428`), `byte_asymmetry` (`0.7581`), `pkt_asymmetry` (`0.7380`), and `retrans_in_ratio` (`0.7326`) shifted **more** in Benign than raw `DST_TO_SRC_IAT_STDDEV` (`0.3484`), `OUT_BYTES` (`0.3508`), `SRC_TO_DST_IAT_STDDEV` (`0.3613`), and `IN_BYTES` (`0.5774`).
+  - `retrans_out_ratio` (`1.0429`), `byte_asymmetry` (`0.7574`), `pkt_asymmetry` (`0.7384`), and `retrans_in_ratio` (`0.7296`) shifted **more** in Benign than raw `OUT_BYTES` (`0.3448`), `DST_TO_SRC_IAT_STDDEV` (`0.3495`), `SRC_TO_DST_IAT_STDDEV` (`0.3621`), and `IN_BYTES` (`0.5742`).
   - **Takeaway:** Always verify derived features empirically instead of assuming "ratio = domain-invariant."
-- **Best-performing NetFlow v3 timing features in this check:** `DST_TO_SRC_IAT_STDDEV` (`0.3484`) and `SRC_TO_DST_IAT_STDDEV` (`0.3613`) were among the most stable non-binary features overall (and more stable than `src_iat_cv` = `0.4306` / `dst_iat_cv` = `0.4709`).
+- **Best-performing NetFlow v3 timing features in this check:** `DST_TO_SRC_IAT_STDDEV` (`0.3495`) and `SRC_TO_DST_IAT_STDDEV` (`0.3621`) were among the most stable non-binary features overall (and more stable than `src_iat_cv` = `0.4337` / `dst_iat_cv` = `0.4716`).
 
 **Part B — Gap-aware multi-scale temporal separability (Fisher ratio, break on idle gap > 60s):**
 - **Multi-flow aggregation strongly boosts bursty attacks:**
@@ -378,14 +380,14 @@ Trained `LogisticRegression` and `LightGBM` (3-fold CV, balanced 30,000 Benign f
 
 | Feature Set | # Features | Logistic Regression Acc | LightGBM Acc |
 |---|---:|---:|---:|
-| `all_49_raw` | 49 | 93.52% | 99.94% |
-| `vetted_behavioral` (14 artifacts dropped + decoded flags/proto) | 42 | 90.16% | 99.90% |
-| `vetted_log1p` | 42 | 95.53% | 99.90% |
-| `vetted_log1p_minus_top5` | 37 | 92.03% | 99.62% |
-| `vetted_log1p_minus_top10` | 32 | 92.28% | 99.62% |
-| `vetted_log1p_minus_top15` | 27 | 91.09% | **99.30%** |
+| `all_49_raw` | 49 | 93.68% | 99.95% |
+| `vetted_behavioral` (14 artifacts dropped + decoded flags/proto) | 42 | 90.03% | 99.91% |
+| `vetted_log1p` | 42 | 95.61% | 99.91% |
+| `vetted_log1p_minus_top5` | 37 | 92.13% | 99.62% |
+| `vetted_log1p_minus_top10` | 32 | 91.91% | 99.56% |
+| `vetted_log1p_minus_top15` | 27 | 91.18% | **99.32%** |
 
-- **Top hidden Benign fingerprints (vetted_log1p gain %):** `RETRANSMITTED_OUT_BYTES` (`16.24%`), `OUT_BYTES` (`15.91%`), `DST_TO_SRC_SECOND_BYTES` (`13.64%`), `DNS_TTL_ANSWER` (`7.83%`), `FLOW_DURATION_MILLISECONDS` (`7.75%`), `DST_TO_SRC_IAT_AVG` (`5.17%`), `IN_BYTES` (`4.78%`).
+- **Top hidden Benign fingerprints (vetted_log1p gain %):** `RETRANSMITTED_OUT_BYTES` (`16.25%`), `OUT_BYTES` (`15.79%`), `DST_TO_SRC_SECOND_BYTES` (`14.05%`), `FLOW_DURATION_MILLISECONDS` (`7.61%`), `DNS_TTL_ANSWER` (`7.57%`), `DST_TO_SRC_IAT_AVG` (`4.69%`), `IN_BYTES` (`4.67%`).
 - **Key proof:** Feature pruning alone **cannot** eliminate cross-network domain shift — each lab's multivariate Benign baseline remains **>99% separable**. Cross-dataset alignment and **deploy-time local benign calibration / memory banks** are mathematically necessary.
 
 ### Finding 11 — Check #3: `L4_DST_PORT` & Sparse Application Fields Bias (`scripts/09_port_and_app_bias.py`)
@@ -404,15 +406,15 @@ Exact full-dataset scan across source datasets. Full outputs: `outputs/tables/ds
 
 Full outputs: `outputs/tables/benign_silhouette.csv`, `outputs/tables/knn_overlap_purity.csv`, `outputs/figures/pca_dataset_vs_family.png`, `outputs/figures/knn_overlap_heatmap.png`.
 
-- **Benign traffic is strongly multi-modal (NOT 1 sphere):** Silhouette score rises up to `k = 12–20` in every source dataset:
-  - `NF-BoT-IoT-v3`: `0.4835` (`k=2`) → **`0.6859` (`k=20`)**
-  - `NF-UNSW-NB15-v3`: `0.4423` (`k=2`) → **`0.5192` (`k=12`)**
-  - `NF-CICIDS2018-v3`: `0.3010` (`k=5`) → **`0.4786` (`k=20`)**
+- **Benign traffic is strongly multi-modal (NOT 1 sphere):** Silhouette score rises up to `k = 16–20` in every source dataset:
+  - `NF-BoT-IoT-v3`: `0.4847` (`k=2`) → **`0.6623` (`k=20`)**
+  - `NF-UNSW-NB15-v3`: `0.4386` (`k=2`) → **`0.5815` (`k=16`)**
+  - `NF-CICIDS2018-v3`: `0.3573` (`k=5`) → **`0.4604` (`k=20`)**
   - **Validates multi-prototype Benign memory** (`Common Benign` + `Odd Benign`) over a single centroid boundary.
 - **Within-dataset `k=10` NN overlap at `W=1`:**
-  - *High Attack ↔ Benign overlap (need temporal context):* `BoT-IoT` `Scanning/Recon` (**`38.90%` Benign neighbors**), `CICIDS2018` `Backdoor/Bot` (**`30.78%` Benign neighbors**).
-  - *High Attack ↔ Other-Attack overlap (binary anomaly easier than family naming at `W=1`):* `CICIDS2018` `Web/Injection` (`79.23%` other-attack), `BoT-IoT` `Theft` (`70.01%`), `UNSW-NB15` `Backdoor/Bot` (`63.60%`), `Scanning/Recon` (`61.94%`), `DoS/DDoS` (`53.76%`).
-  - *Cleanly separable at `W=1`:* `BoT-IoT` `DoS/DDoS` (`98.68%` same-family), `CICIDS2018` `BruteForce` (`95.70%`), `CICIDS2018` `DoS/DDoS` (`86.39%`).
+  - *High Attack ↔ Benign overlap (need temporal context):* `BoT-IoT` `Scanning/Recon` (**`38.86%` Benign neighbors**), `CICIDS2018` `Backdoor/Bot` (**`26.13%` Benign neighbors**).
+  - *High Attack ↔ Other-Attack overlap (binary anomaly easier than family naming at `W=1`):* `CICIDS2018` `Web/Injection` (`72.65%` other-attack), `BoT-IoT` `Theft` (`70.01%`), `UNSW-NB15` `Backdoor/Bot` (`66.75%`), `Scanning/Recon` (`65.16%`), `DoS/DDoS` (`58.65%`).
+  - *Cleanly separable at `W=1`:* `BoT-IoT` `DoS/DDoS` (`98.77%` same-family), `CICIDS2018` `BruteForce` (`97.36%`), `CICIDS2018` `DoS/DDoS` (`81.64%`).
 
 ### Finding 13 — Check #4: `IPV4_DST_ADDR` Cardinality, Singletons & Heavy-Hitters (`scripts/11_dst_ip_cardinality.py`)
 
@@ -492,14 +494,14 @@ Outputs: `outputs/tables/scaling_shift_audit.csv`, `outputs/figures/scaling_shif
 
 | Method | Mean Pairwise Benign W1 | LogReg `dataset_id` Acc | LightGBM `dataset_id` Acc |
 |---|---:|---:|---:|
-| `pooled_log1p_RobustScaler` | 0.6261 | 95.21% | 99.91% |
-| `per_domain_log1p_RobustScaler_full` | **0.5516** | **99.96%** | **100.00%** |
-| `per_domain_log1p_QuantileNormal_full` | 1.5474 | 96.28% | 99.98% |
-| `per_domain_RobustScaler_n100` | 0.4959 | 99.99% | 100.00% |
-| `per_domain_RobustScaler_n500` | 0.5511 | 100.00% | 100.00% |
-| `per_domain_RobustScaler_n2000` | 0.5534 | 99.96% | 100.00% |
+| `pooled_log1p_RobustScaler` | 0.6256 | 95.17% | 99.89% |
+| `per_domain_log1p_RobustScaler_full` | **0.5498** | **99.96%** | **100.00%** |
+| `per_domain_log1p_QuantileNormal_full` | 1.5490 | 96.25% | 99.99% |
+| `per_domain_RobustScaler_n100` | 0.5089 | 99.99% | 100.00% |
+| `per_domain_RobustScaler_n500` | 0.5378 | 99.98% | 100.00% |
+| `per_domain_RobustScaler_n2000` | 0.5760 | 100.00% | 100.00% |
 
-- **Counterintuitive catch:** Per-domain `RobustScaler` lowers 1D Wasserstein shift (`0.6261 → 0.5516`, stabilizing already at `n=500`), **but pushes multivariate `dataset_id` accuracy UP to `99.96%–100.00%`** because each dataset's `-median/IQR` stamps a unique floating-point zero offset onto every zero value. `QuantileNormal` worsens W1 (`1.5474`) due to zero-inflation mapping to extreme Gaussian tails.
+- **Counterintuitive catch:** Per-domain `RobustScaler` lowers 1D Wasserstein shift (`0.6256 → 0.5498`, stabilizing already at `n=500`), **but pushes multivariate `dataset_id` accuracy UP to `99.96%–100.00%`** because each dataset's `-median/IQR` stamps a unique floating-point zero offset onto every zero value. `QuantileNormal` worsens W1 (`1.5490`) due to zero-inflation mapping to extreme Gaussian tails.
 - **Takeaway:** Prefer a **single pooled scaler** during multi-source training (paired with learned alignment/regularization), and apply local benign calibration in **embedding / threshold space** rather than raw per-domain `RobustScaler`.
 
 ### Finding 15 — Check #7: Session-Block Split With `120s` Purge (`scripts/13_session_block_audit.py`)
@@ -513,9 +515,9 @@ Outputs: `outputs/tables/session_block_summary.csv`, `outputs/tables/session_blo
 Outputs: `outputs/tables/duplicate_burst_audit.csv`, `outputs/tables/ftp_vs_slowhttp_window_proof.csv`.
 
 - **Highest exact-duplicate rates (across vetted features):**
-  - `NF-CICIDS2018-v3`: `SlowHTTPTest` **`100.00%`**, `FTP-BruteForce` **`99.98%`**, `Brute_Force_-XSS` **`99.79%`**, `Bot` **`93.37%`**, `SQL_Injection` `77.95%`, `Slowloris` `68.03%`, `Brute_Force_-Web` `62.67%`.
+  - `NF-CICIDS2018-v3`: `SlowHTTPTest` **`100.00%`**, `FTP-BruteForce` **`100.00%`**, `Bot` **`93.76%`**, `Brute_Force_-XSS` `90.21%`, `SQL_Injection` `88.41%`, `Slowloris` `70.05%`, `Brute_Force_-Web` `62.67%`.
   - `NF-BoT-IoT-v3`: `Reconnaissance` **`95.71%`** (`343` unique / `8,000`), `Theft` `72.57%`, `Benign` `61.88%`.
-  - `NF-UNSW-NB15-v3`: `Generic` `70.66%`, `Reconnaissance` `34.17%`, `Benign` `32.92%`.
+  - `NF-UNSW-NB15-v3`: `Generic` `73.44%`, `Reconnaissance` `34.65%`, `Benign` `32.92%`.
 - **Headline proof (`FTP-BruteForce` vs `DoS_attacks-SlowHTTPTest`):**
   - Single-flow **`W = 1` Accuracy = `0.5000`** (exact coin flip).
   - **`5s` `dst_grouped` Window Accuracy = `1.0000`** (mean `flow_count`: `FTP = 329.5` vs `SlowHTTP = 165.8`).
