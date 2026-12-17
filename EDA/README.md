@@ -171,6 +171,15 @@ Tested **all 49 numeric features equally** on `NF-CICIDS2018-v3` (72,538 rows), 
 - Several low-`benign_w1` columns (`DST_TO_SRC_IAT_MIN`, `SRC_TO_DST_IAT_MIN`, `RETRANSMITTED_OUT_BYTES`, `DNS_TTL_ANSWER`, `DNS_QUERY_TYPE`) have `max_mode_pct` of **97.0%–99.99%** (mostly zero). Low Wasserstein distance on a near-constant column means "mostly zero in all datasets," not necessarily high discriminative signal.
 - Next check: evaluate **scale-invariant derived ratios** (bytes/pkt, directional asymmetry, retransmission density, IAT CV) and confirm discriminative power across multi-scale windows (`05_multiscale_analysis.py`).
 
+### Finding 5b — 100% Full-Dataset Exact Feature Audit (`scripts/04c_full_dataset_feature_audit.py`)
+
+Streamed **100% of all ~39.4M source rows** across all 49 numeric features (10 batches of 5 columns, sorted chronologically by `FLOW_START_MILLISECONDS`; `NF-ToN-IoT-v3` kept locked). Outputs: `outputs/tables/full_dataset_feature_audit.csv`, `outputs/tables/full_dataset_feature_stats_per_dataset.csv`.
+
+- **Testbed fingerprints confirmed even stronger at 100% scale:** `MIN_TTL` (`benign_w1_full = 2.3482`) and `MAX_TTL` (`2.3295`) jumped from ~`0.95` (sampled) to `>2.3`, alongside `L4_SRC_PORT` (`1.2778`), `IN_PKTS` (`1.1456`), `MIN_IP_PKT_LEN` (`1.1054`), `IN_BYTES` (`0.9159`), `CLIENT_TCP_FLAGS` (`0.8965`), and `ICMP_TYPE` / `ICMP_IPV4_TYPE` (`0.8890`, and `dos_w1_full = 10.1402`).
+- **Full-scan catch — `SRC_TO_DST_IAT_MIN` (`benign_w1_full = 1.1716`):** Looked low-shift in the 20k sample (`0.2721`), but across 100% of rows (`zero_gap_pct_full = 87.69%`, `max_mode = 99.94%`) rare extreme values create a large Benign shift.
+- **Within-dataset Benign temporal drift (`within_benign_temporal_w1`) is small:** First-half vs. second-half chronological drift stays between `0.0034` and `0.1691` across all 49 features (highest in `L4_SRC_PORT` `0.1691` and `DST_TO_SRC_SECOND_BYTES` `0.1678`), confirming that **cross-network shift (`0.30–2.35`) dominates within-network drift**.
+- **Most stable NetFlow v3 features confirmed at 100% scale:** `DST_TO_SRC_IAT_AVG` (`0.3040`), `DST_TO_SRC_IAT_MAX` (`0.3269`), `SRC_TO_DST_IAT_STDDEV` (`0.3302`), `DST_TO_SRC_IAT_STDDEV` (`0.3394`), `DURATION_OUT` (`0.3796`), `SRC_TO_DST_IAT_AVG` (`0.3931`), and `SRC_TO_DST_IAT_MAX` (`0.3981`).
+
 ### Finding 6 — Derived Ratios, Decoded TCP Flags & Gap-Aware Multi-Scale Analysis (`scripts/05_multiscale_analysis.py`)
 
 **Part A — Derived ratios vs. raw features (Benign 1-Wasserstein shift across source datasets):**
@@ -551,4 +560,4 @@ Automated verification confirmed:
 1. **Replace bucketed windows with strictly causal sliding windows `[t - Δt, t]`:** EDA scripts `05`, `05b`, and `15` used fixed time buckets (`t_ms // (dt_s * 1000)`) for speed. In Phase 2 training/inference, use strictly causal rolling/ring-buffer windows so a flow at time `t` never sees future flows at `t + 1s`.
 2. **Re-verify `FTP-BruteForce` vs. `SlowHTTPTest` inside mixed causal traffic:** Script `14` proved `W=1 Acc = 0.5000 → 5s dst_grouped Acc = 1.0000` (`329.5` vs `165.8` flows/5s) on a 2-class slice (`15k` each); confirm the same separation inside the full mixed traffic stream in Phase 2.
 3. **Minor `LogisticRegression` `ConvergenceWarning` in `12_scaling_shift_audit.py`:** Hit `max_iter=500` on one method; does not change the conclusion (`LightGBM` = `0.9991–1.0000`, `LogReg` = `95.2%–99.96%`). Raise `max_iter` if re-running `12` for publication-grade tables.
-4. **Full-scan vs. sampled checks:** Structural/metadata checks (`02`, `02b`, `04b`, `06`, `07`, `09`, `11`, `13`, `16`) scanned **100% of every row** (~39.4M source flows). Distribution/ML audits (`04`, `05A`, `08`, `10`, `12`, `14`) used chunk-balanced full-file sampling (`6k–20k`/family) for memory and speed.
+4. **Full-scan vs. sampled checks:** Structural/metadata checks and the exact 49-feature audit (`02`, `02b`, `04b`, `04c`, `06`, `07`, `09`, `11`, `13`, `16`) scanned **100% of every row** (~39.4M source flows). Distribution/ML audits (`04`, `05A`, `08`, `10`, `12`, `14`) used chunk-balanced full-file progressive-thinning sampling (`6k–20k`/family) for memory and speed.
