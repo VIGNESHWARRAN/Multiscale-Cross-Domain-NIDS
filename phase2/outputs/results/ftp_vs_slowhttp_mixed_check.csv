@@ -1,0 +1,2 @@
+n_rows,e1_binary_recall,e2_binary_recall,ftp_vs_slowhttp_w1_acc,ftp_vs_slowhttp_causal_acc
+141690,1.0,1.0,0.7906,1.0

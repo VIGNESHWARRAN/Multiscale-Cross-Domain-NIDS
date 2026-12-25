@@ -1,3 +1,23 @@
+# Raw datasets (13+ GB)
 datasets/*
-EDA/venv
-EDA/src/__pycache__
+
+# Python environments & caches
+EDA/venv/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# External cloned reference repos (embedded git repos)
+phase2/baselines/external/
+
+# Heavy Phase 2 generated data, checkpoints, PR arrays, and MLflow local store
+phase2/outputs/parquet/
+phase2/outputs/checkpoints/
+phase2/outputs/pr_curves/
+phase2/outputs/mlflow.db
+phase2/outputs/mlflow.db-*
+phase2/outputs/mlartifacts/
+mlruns/
