@@ -1,0 +1,5 @@
+pr_auc,recall_fpr_0.5pct,recall_fpr_1.0pct,recall_fpr_2.0pct,binary_f1,macro_f1,unseen_family_recall,threshold,known_acc,known_macro_f1,unseen_tpr,latency_ms_per_flow,params,model,regime
+0.9795,0.09746,0.0991,0.1011,0.18028,0.12271,,0.749802,0.48163,0.51524,0.65917,0.007539,8134,Helios_Original,Within_CICIDS_2_8
+0.98216,0.1474,0.20379,0.23247,0.33849,0.20578,,0.16332,0.99725,0.20578,0.19856,0.007106,142884,AMCL_SetProto_SamePreproc,Within_CICIDS_2_8
+0.07128,0.00022,0.00146,0.00412,0.00267,0.47612,,0.857227,0.0,0.0,0.98346,0.01769,13818,Helios_Original,CrossDataset_Z3_UNSW
+0.07618,0.00624,0.00785,0.02304,0.01412,0.4817,,0.635698,0.99,0.4817,0.48652,0.008099,142884,AMCL_SetProto_SamePreproc,CrossDataset_Z3_UNSW

@@ -91,21 +91,35 @@ All Block B baselines run on the **exact same 42 causal features and chronologic
    pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
    pip install polars pyarrow lightgbm scikit-learn imbalanced-learn mlflow matplotlib seaborn joblib
    ```
+4. **Clone the external baseline repos** into `phase2/baselines/external/` (ignored by `.gitignore` so they are not pushed to your remote repo):
+   ```bash
+   mkdir -p phase2/baselines/external
+   git clone --depth 1 https://github.com/sznnzs/Helios phase2/baselines/external/helios
+   git clone --depth 1 https://github.com/jackwilkie/CLOSR phase2/baselines/external/closr
+   git clone --depth 1 https://github.com/xinchen930/SSF-Strategic-Selection-and-Forgetting phase2/baselines/external/ssf
+   ```
 
 ---
 
-### Workload A — Your Machine (CPU + MLflow Tracking)
-Run the fast tree-based experiments and manage the MLflow experiment board:
+### Workload A — Your Machine (CPU + MLflow Tracking) — **COMPLETED**
+All CPU preprocessing and LightGBM baselines/ablations (`seed=42`) are finished and logged to MLflow (`phase2/outputs/mlflow.db`):
 
-1. **E1 & E2 LightGBM Baselines** (`full`, `Z1`, `Z2`, `Z3` + `FTP-BruteForce` vs `SlowHTTPTest`):
-   ```bash
-   python -u phase2/train_lgbm_baseline.py --seed 42
-   ```
-2. **Block A Feature & SMOTE Ablations (F1–F4)** (`full`, `Z1`, `Z2`, `Z3`):
-   ```bash
-   python -u phase2/baselines/run_feature_smote_ablations.py --seed 42
-   ```
-3. **Launch MLflow UI** to inspect all logged parameters, loss curves, metrics, and saved artifacts:
+1. **E1 & E2 LightGBM Baselines** (`python -u phase2/train_lgbm_baseline.py --seed 42`) — **Done:**
+   - `FTP-BruteForce` vs. `SlowHTTPTest` (`141,690` Val rows): `W=1` Acc = `0.7906` → **Causal 42 Acc = `1.0000`**
+   - `full` Val: `E1 PR-AUC = 0.9970 (R@1% = 0.9837)` | `E2 PR-AUC = 0.9939 (R@1% = 0.9728)`
+   - `Z1` (Stealthy Unseen): `E1 R@1% = 0.0558` → **`E2 R@1% = 0.2170`** (~3.9× gain)
+   - `Z2` (Unseen `Scanning/Recon`): `E1 R@1% = 1.0000` | `E2 R@1% = 1.0000`
+   - `Z3` (LODO Blind `UNSW-NB15`): `E1 R@1% = 0.0162` | `E2 R@1% = 0.0000` *(proves tree collapse on unseen networks)*
+2. **Block A Feature & SMOTE Ablations (F1–F4)** (`python -u phase2/baselines/run_feature_smote_ablations.py --seed 42`) — **Done:**
+
+   | Model | Features | Imbalance | `Val PR-AUC` | `Val R@1%` | `Z1 R@1%` | `Z2 R@1%` | `Z3 PR-AUC` | `Z3 R@1%` |
+   |---|---|---|---:|---:|---:|---:|---:|---:|
+   | `F1_LGBM_Raw49` | `raw_49` | `none` | 0.99355 | 0.99128 | 0.22461 | 0.99977 | 0.12031 | 0.00000 |
+   | `F2_LGBM_W1_SMOTE` | `vetted_32` | `smote_train_only` | 0.99504 | 0.98302 | 0.05730 | 1.00000 | 0.14538 | 0.04271 |
+   | `F3_LGBM_W1_ClassWt` | `vetted_32` | `is_unbalance` | 0.99709 | 0.98743 | 0.05377 | 1.00000 | 0.06920 | 0.00019 |
+   | `F4_LGBM_Causal42_ClassWt` | `causal_42` | `is_unbalance` | 0.99022 | 0.92716 | **0.20824** | 1.00000 | 0.05117 | 0.00000 |
+
+3. **Launch MLflow UI** to inspect all logged parameters, metrics, and saved artifacts:
    ```bash
    mlflow ui --backend-store-uri sqlite:///phase2/outputs/mlflow.db --port 5000
    ```
@@ -148,6 +162,19 @@ Your friend runs all GPU-intensive neural experiments (with `--amp` for mixed pr
    python -u phase2/eval_blind_toniot.py --checkpoint phase2/outputs/checkpoints/amcl_E7_full_seed42.pt --cal_benign_n 2000 --batch_size 2048 --amp
    ```
    *(And to add blind `NF-ToN-IoT-v3` numbers for Block A & Block B, run them once with `--eval_blind`.)*
+7. **Extra External Repo 2×2 Comparisons (Helios WWW '25, CLOSR, & SSF INFOCOM '25 vs. `AMCL-SetProto` — run directly from `phase2/baselines/external/`):**
+   - **Full-Scale (`100%` of `train.parquet` / `raw49_train.parquet`) on GPU:**
+     ```bash
+     python -u phase2/baselines/run_external_2x2_fullscale.py --seed 42 --epochs 10 --batch_size 2048 --amp
+     ```
+   - **Exact Same-Config (`2:8` few-shot, `epochs=50`, `batch_size=256`, `lr=0.001`) 2×2 runs** *(already run on CPU; optional on GPU to verify)*:
+     ```bash
+     python -u phase2/baselines/run_helios_vs_amcl_same_preproc.py --seed 42 --epochs 50 --batch_size 256 --lr 0.001
+     python -u phase2/baselines/run_helios_vs_amcl_our_preproc.py --seed 42 --epochs 50 --batch_size 256 --lr 0.001
+     python -u phase2/baselines/run_closr_vs_amcl_2x2.py --seed 42 --epochs 50
+     python -u phase2/baselines/run_ssf_vs_amcl_2x2.py --seed 42 --epochs 50
+     ```
+   See [HELIOS_COMPARISON_README.md](phase2/baselines/HELIOS_COMPARISON_README.md), [CLOSR_COMPARISON_README.md](phase2/baselines/CLOSR_COMPARISON_README.md), and [SSF_COMPARISON_README.md](phase2/baselines/SSF_COMPARISON_README.md) for the observed 2×2 findings.
 
 > **Alternatively (Google Colab T4):** Open [phase2/AMCL_Panel_Comparison_Colab.ipynb](phase2/AMCL_Panel_Comparison_Colab.ipynb) to run the entire suite and generate `panel_comparison_table.csv` + `panel_pr_curves.png` automatically.
 

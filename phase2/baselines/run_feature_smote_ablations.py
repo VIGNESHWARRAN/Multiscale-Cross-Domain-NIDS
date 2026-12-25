@@ -1,4 +1,5 @@
 import argparse
+import gc
 import sys
 import time
 from pathlib import Path
@@ -9,6 +10,12 @@ import numpy as np
 import pandas as pd
 from imblearn.over_sampling import SMOTE
 from sklearn.metrics import accuracy_score, precision_recall_curve
+
+try:
+    import polars as pl
+    HAS_POLARS = True
+except ImportError:
+    HAS_POLARS = False
 
 PHASE2_DIR = Path(__file__).resolve().parents[1]
 if str(PHASE2_DIR.parent) not in sys.path:
@@ -67,7 +74,17 @@ def load_or_build_raw49_splits(seed: int = 42) -> tuple[pd.DataFrame, pd.DataFra
 
     for ds_name in SOURCE_DATASETS:
         print(f"[F1 Raw49] Reading & splitting {ds_name} ...")
-        df = pd.read_csv(DATASETS[ds_name], usecols=read_cols, low_memory=False)
+        if HAS_POLARS:
+            df = pl.scan_csv(str(DATASETS[ds_name])).select(read_cols).collect().to_pandas()
+        else:
+            chunks = []
+            for ch in pd.read_csv(DATASETS[ds_name], usecols=read_cols, chunksize=500_000, low_memory=False):
+                for c in RAW_49_COLS:
+                    ch[c] = pd.to_numeric(ch[c], errors="coerce").astype(np.float32)
+                chunks.append(ch)
+            df = pd.concat(chunks, ignore_index=True)
+            del chunks
+
         df["Attack"] = df["Attack"].astype(str).str.strip()
         df["family"] = df["Attack"].map(CANONICAL_ATTACK_MAP).fillna("Dataset-Specific/Other")
         df["Label"] = pd.to_numeric(df["Label"], errors="coerce").fillna(0).astype(np.int8)
@@ -85,9 +102,14 @@ def load_or_build_raw49_splits(seed: int = 42) -> tuple[pd.DataFrame, pd.DataFra
             v = pd.to_numeric(df[c], errors="coerce").to_numpy(dtype=np.float32)
             df[c] = np.where(np.isfinite(v), v, 0.0)
 
-        df["split"] = assign_source_split(df, ds_name)
-        df_tr = df[df["split"] == "TRAIN"].copy()
-        df_va = df[df["split"] == "VAL"].copy()
+        split_arr = assign_source_split(df, ds_name)
+        df.drop(columns=["FLOW_START_MILLISECONDS", "FLOW_END_MILLISECONDS"], inplace=True)
+        gc.collect()
+
+        df_tr = df.loc[split_arr == "TRAIN"].reset_index(drop=True)
+        df_va = df.loc[split_arr == "VAL"].reset_index(drop=True)
+        del df, split_arr
+        gc.collect()
 
         if ds_name == "NF-BoT-IoT-v3":
             keep = [df_tr[df_tr["Label"] == 0]]
@@ -105,8 +127,10 @@ def load_or_build_raw49_splits(seed: int = 42) -> tuple[pd.DataFrame, pd.DataFra
     df_train = pd.concat(tr_parts, ignore_index=True)
     df_val = pd.concat(va_parts, ignore_index=True)
 
+    z1_keys = {f"{d}::{a}" for d, a in Z1_HOLDOUT}
     for split_df, is_tr in [(df_train, True), (df_val, False)]:
-        is_z1 = split_df.apply(lambda r: (r["dataset"], r["Attack"]) in Z1_HOLDOUT, axis=1)
+        ds_atk = split_df["dataset"].astype(str) + "::" + split_df["Attack"].astype(str)
+        is_z1 = ds_atk.isin(z1_keys)
         split_df["z1_mask"] = (~is_z1) if is_tr else is_z1
         is_z2 = split_df["family"] == Z2_HOLDOUT_FAMILY
         split_df["z2_mask"] = (~is_z2) if is_tr else (is_z2 & (split_df["dataset"] == "NF-UNSW-NB15-v3"))
@@ -174,28 +198,10 @@ def run_all_ablations(seed: int = 42, eval_blind: bool = False) -> pd.DataFrame:
     pr_dir = OUTPUT_DIR / "pr_curves"
     pr_dir.mkdir(parents=True, exist_ok=True)
 
-    df_tr_42 = pd.read_parquet(PARQUET_DIR / "train.parquet")
-    df_va_42 = pd.read_parquet(PARQUET_DIR / "val.parquet")
     df_tr_49, df_va_49 = load_or_build_raw49_splits(seed=seed)
 
-    blind_42 = None
     blind_49 = None
     if eval_blind:
-        from phase2.build_causal_features import apply_log1p, compute_causal_features_and_neighbors
-        from phase2.config import ARTIFACTS_DIR, SCALED_CLIP
-        import joblib
-
-        scaler = joblib.load(ARTIFACTS_DIR / "pooled_robust_scaler.joblib")
-        df_b = read_and_sort_dataset(DATASETS[BLIND_TARGET_DATASET])
-        df_b, _, _ = compute_causal_features_and_neighbors(df_b)
-        df_b_log = apply_log1p(df_b)
-        df_b_log[ALL_MODEL_COLS] = np.clip(
-            scaler.transform(df_b_log[ALL_MODEL_COLS].to_numpy(dtype=np.float32)),
-            SCALED_CLIP[0],
-            SCALED_CLIP[1],
-        ).astype(np.float32)
-        blind_42 = df_b_log
-
         df_b49 = pd.read_csv(
             DATASETS[BLIND_TARGET_DATASET],
             usecols=["Label"] + RAW_49_COLS,
@@ -207,15 +213,7 @@ def run_all_ablations(seed: int = 42, eval_blind: bool = False) -> pd.DataFrame:
             df_b49[c] = np.where(np.isfinite(v), v, 0.0)
         blind_49 = df_b49
 
-    specs = [
-        ("F1_LGBM_Raw49", "raw_49", "none", df_tr_49, df_va_49, blind_49, RAW_49_COLS, False, False),
-        ("F2_LGBM_W1_SMOTE", "vetted_32", "smote_train_only", df_tr_42, df_va_42, blind_42, SINGLE_FLOW_COLS, False, True),
-        ("F3_LGBM_W1_ClassWt", "vetted_32", "is_unbalance", df_tr_42, df_va_42, blind_42, SINGLE_FLOW_COLS, True, False),
-        ("F4_LGBM_Causal42_ClassWt", "causal_42", "is_unbalance", df_tr_42, df_va_42, blind_42, ALL_MODEL_COLS, True, False),
-    ]
-
-    rows = []
-    for name, fset, imb, d_tr, d_va, d_bl, cols, unbal, smote in specs:
+    def _run_spec(name, fset, imb, d_tr, d_va, d_bl, cols, unbal, smote):
         print(f"\nRunning {name} ({len(cols)} cols) ...")
         m_val, _, clf_full = fit_eval_lgbm_ablation(
             d_tr[cols].to_numpy(dtype=np.float32),
@@ -227,7 +225,6 @@ def run_all_ablations(seed: int = 42, eval_blind: bool = False) -> pd.DataFrame:
             seed,
         )
 
-        # Z1
         tr_z1 = d_tr[d_tr["z1_mask"]]
         va_z1 = d_va[d_va["z1_mask"] | (d_va["Label"] == 0)]
         m_z1, _, _ = fit_eval_lgbm_ablation(
@@ -236,7 +233,6 @@ def run_all_ablations(seed: int = 42, eval_blind: bool = False) -> pd.DataFrame:
             unbal, smote, seed,
         )
 
-        # Z2
         tr_z2 = d_tr[d_tr["z2_mask"]]
         va_z2 = d_va[d_va["z2_mask"] | ((d_va["dataset"] == "NF-UNSW-NB15-v3") & (d_va["Label"] == 0))]
         m_z2, _, _ = fit_eval_lgbm_ablation(
@@ -245,7 +241,6 @@ def run_all_ablations(seed: int = 42, eval_blind: bool = False) -> pd.DataFrame:
             unbal, smote, seed,
         )
 
-        # Z3
         tr_z3 = d_tr[d_tr["z3_mask"]]
         va_z3 = d_va[d_va["z3_mask"]]
         m_z3, s_z3, _ = fit_eval_lgbm_ablation(
@@ -264,23 +259,54 @@ def run_all_ablations(seed: int = 42, eval_blind: bool = False) -> pd.DataFrame:
             bl_pr, bl_r1 = m_bl["pr_auc"], m_bl["recall_fpr_1.0pct"]
             np.savez(pr_dir / f"{name}_Blind_pr.npz", y_true=y_bl, y_score=s_bl)
 
-        rows.append(
-            {
-                "model": name,
-                "feature_set": fset,
-                "imbalance_method": imb,
-                "params": int(clf_full.n_estimators_),
-                "latency_ms_per_flow": m_val["latency_ms_per_flow"],
-                "val_pr_auc": m_val["pr_auc"],
-                "val_recall_at_1pct_fpr": m_val["recall_fpr_1.0pct"],
-                "z1_recall_at_1pct_fpr": m_z1["recall_fpr_1.0pct"],
-                "z2_recall_at_1pct_fpr": m_z2["recall_fpr_1.0pct"],
-                "z3_unsw_pr_auc": m_z3["pr_auc"],
-                "z3_unsw_recall_at_1pct_fpr": m_z3["recall_fpr_1.0pct"],
-                "blind_toniot_pr_auc": bl_pr,
-                "blind_toniot_recall_at_1pct_fpr": bl_r1,
-            }
-        )
+        return {
+            "model": name,
+            "feature_set": fset,
+            "imbalance_method": imb,
+            "params": int(clf_full.n_estimators_),
+            "latency_ms_per_flow": m_val["latency_ms_per_flow"],
+            "val_pr_auc": m_val["pr_auc"],
+            "val_recall_at_1pct_fpr": m_val["recall_fpr_1.0pct"],
+            "z1_recall_at_1pct_fpr": m_z1["recall_fpr_1.0pct"],
+            "z2_recall_at_1pct_fpr": m_z2["recall_fpr_1.0pct"],
+            "z3_unsw_pr_auc": m_z3["pr_auc"],
+            "z3_unsw_recall_at_1pct_fpr": m_z3["recall_fpr_1.0pct"],
+            "blind_toniot_pr_auc": bl_pr,
+            "blind_toniot_recall_at_1pct_fpr": bl_r1,
+        }
+
+    rows = [_run_spec("F1_LGBM_Raw49", "raw_49", "none", df_tr_49, df_va_49, blind_49, RAW_49_COLS, False, False)]
+    del df_tr_49, df_va_49, blind_49
+    gc.collect()
+
+    # Load vetted 42-col Parquets ONLY after Raw49 is freed from RAM
+    keep_42_cols = ["dataset", "Label", "Attack", "family", "z1_mask", "z2_mask", "z3_mask"] + ALL_MODEL_COLS
+    df_tr_42 = pd.read_parquet(PARQUET_DIR / "train.parquet", columns=keep_42_cols)
+    df_va_42 = pd.read_parquet(PARQUET_DIR / "val.parquet", columns=keep_42_cols)
+
+    blind_42 = None
+    if eval_blind:
+        from phase2.build_causal_features import apply_log1p, compute_causal_features_and_neighbors
+        from phase2.config import ARTIFACTS_DIR, SCALED_CLIP
+        import joblib
+
+        scaler = joblib.load(ARTIFACTS_DIR / "pooled_robust_scaler.joblib")
+        df_b = read_and_sort_dataset(DATASETS[BLIND_TARGET_DATASET])
+        df_b, _, _ = compute_causal_features_and_neighbors(df_b)
+        df_b_log = apply_log1p(df_b, inplace=True)
+        df_b_log[ALL_MODEL_COLS] = np.clip(
+            scaler.transform(df_b_log[ALL_MODEL_COLS].to_numpy(dtype=np.float32)),
+            SCALED_CLIP[0],
+            SCALED_CLIP[1],
+        ).astype(np.float32)
+        blind_42 = df_b_log
+
+    for name, fset, imb, cols, unbal, smote in [
+        ("F2_LGBM_W1_SMOTE", "vetted_32", "smote_train_only", SINGLE_FLOW_COLS, False, True),
+        ("F3_LGBM_W1_ClassWt", "vetted_32", "is_unbalance", SINGLE_FLOW_COLS, True, False),
+        ("F4_LGBM_Causal42_ClassWt", "causal_42", "is_unbalance", ALL_MODEL_COLS, True, False),
+    ]:
+        rows.append(_run_spec(name, fset, imb, df_tr_42, df_va_42, blind_42, cols, unbal, smote))
 
     df_out = pd.DataFrame(rows)
     out_csv = RESULTS_DIR / f"block_a_feature_smote_seed{seed}.csv"

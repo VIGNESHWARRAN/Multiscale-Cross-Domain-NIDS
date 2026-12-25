@@ -1,0 +1,5 @@
+model,feature_set,imbalance_method,params,latency_ms_per_flow,val_pr_auc,val_recall_at_1pct_fpr,z1_recall_at_1pct_fpr,z2_recall_at_1pct_fpr,z3_unsw_pr_auc,z3_unsw_recall_at_1pct_fpr,blind_toniot_pr_auc,blind_toniot_recall_at_1pct_fpr
+F1_LGBM_Raw49,raw_49,none,300,0.004019,0.99355,0.99128,0.22461,0.99977,0.12031,0.0,,
+F2_LGBM_W1_SMOTE,vetted_32,smote_train_only,300,0.004096,0.99504,0.98302,0.0573,1.0,0.14538,0.04271,,
+F3_LGBM_W1_ClassWt,vetted_32,is_unbalance,300,0.003821,0.99709,0.98743,0.05377,1.0,0.0692,0.00019,,
+F4_LGBM_Causal42_ClassWt,causal_42,is_unbalance,300,0.003812,0.99022,0.92716,0.20824,1.0,0.05117,0.0,,

@@ -1,0 +1,5 @@
+pr_auc,recall_fpr_0.5pct,recall_fpr_1.0pct,recall_fpr_2.0pct,binary_f1,macro_f1,unseen_family_recall,threshold,latency_ms_per_flow,params,helios_opt_theta,helios_known_acc,helios_unseen_tpr,helios_acc_ge_85,model,protocol,train_rows_20pct
+0.91529,0.15697,0.18455,0.40199,0.30867,0.51993,,0.880602,0.047827,28980,0.1,0.77146,0.0,False,External_Helios_PaperConfig,full,8699
+0.02008,0.03068,0.03765,0.09995,0.03723,0.51367,,0.860706,0.050732,31164,0.1,0.73023,0.0,False,External_Helios_PaperConfig,Z1,9999
+0.8322,0.83093,0.83219,0.83322,0.64796,0.8209,,0.837747,0.03701,25452,0.1,0.27877,0.0,False,External_Helios_PaperConfig,Z2,8461
+0.05373,0.00379,0.00704,0.01178,0.01269,0.48099,,0.857165,0.038782,26124,0.21,1.0,1.0,True,External_Helios_PaperConfig,Z3,7474
